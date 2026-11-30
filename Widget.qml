@@ -4,6 +4,8 @@ import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "Catalog.js" as Catalog
+import "Kelvin.js" as Kelvin
 
 Panel {
   id: root
@@ -26,7 +28,6 @@ Panel {
   property string nightlightState: "off"
   property int temperature: 4000
   property int shownTemperature: temperature
-  property string temperatureDisplay: "name"
   property string lightTheme: ""
   property string darkTheme: ""
   property string lightBackground: ""
@@ -43,11 +44,14 @@ Panel {
   property string place: ""
   property bool locationOpen: false
   property var themes: []
-  property bool themesOpen: false
+  property var catalog: []
+  property string catalogText: ""
+  property string browsing: ""
+  // Outlives browsing, so the shelves keep their content while fading out.
+  property string shelfSlot: "light"
   property var pending: []
   property string failure: ""
   property bool previewing: false
-  property bool pointerDisclosure: false
   property bool executing: false
   property bool refreshPending: false
   property int revision: 0
@@ -60,14 +64,12 @@ Panel {
   readonly property string selection: followSun ? "auto" : mode
   readonly property bool nightlightActive: nightlight === "on" || (nightlight === "auto" && nightlightState === "on")
 
-  readonly property string schedule: {
-    if (issue === "sunwait") return "Needs sunwait"
-    if (issue === "location") return locateProc.running ? "Locating…" : "Set location"
-    if (issue === "polar") return "Polar"
+  property int minute: 0
 
-    var time = nextChange || (nextEvent === "sunrise" ? sunrise : sunset)
-    if (!time) return ""
-    return (nextEvent === "sunrise" ? "󰖜 " : "󰖛 ") + time
+  readonly property string whereText: {
+    if (issue === "sunwait") return "Needs sunwait"
+    if (issue === "location") return locateProc.running ? "󰍎 Locating…" : "󰍎 Set location"
+    return "󰍎 " + (place || "Location")
   }
 
   function refresh() {
@@ -127,24 +129,6 @@ Panel {
     run(["temperature", String(temperature)])
   }
 
-  // Bands follow familiar light sources, from barely tinted to candlelight.
-  function warmthName(kelvin) {
-    if (kelvin >= 5100) return "Subtle"
-    if (kelvin >= 4400) return "Soft"
-    if (kelvin >= 3700) return "Warm"
-    if (kelvin >= 3000) return "Cosy"
-    return "Candlelight"
-  }
-
-  function formatWarmth(kelvin, display) {
-    return display === "kelvin" ? kelvin + "K" : warmthName(kelvin)
-  }
-
-  function toggleTemperatureDisplay() {
-    temperatureDisplay = temperatureDisplay === "kelvin" ? "name" : "kelvin"
-    run(["temperature-display", temperatureDisplay])
-  }
-
   function themeFor(slot) { return slot === "light" ? lightTheme : darkTheme }
   function backgroundFor(slot) { return slot === "light" ? lightBackground : darkBackground }
   function backgroundsFor(slot) { return slot === "light" ? lightBackgrounds : darkBackgrounds }
@@ -169,20 +153,23 @@ Panel {
     run(["config", slot + "-bg", name])
   }
 
-  // Empty keeps omarchy cycling to whatever comes next, which is what it does
-  // without this plugin.
-  function backgroundOptions(names) {
-    var options = [{ value: "", label: "Default" }]
-    for (var i = 0; i < names.length; i++)
-      options.push({ value: names[i], label: backgroundLabel(names[i]) })
-    return options
+  function reloadCatalog() {
+    if (themesProc.running) themesProc.pending = true
+    else themesProc.running = true
   }
 
-  // Theme backgrounds are ordered by a numeric prefix: "1-dark-waters.jpg"
-  // reads as "Dark waters".
-  function backgroundLabel(name) {
-    var base = name.replace(/\.[^.]+$/, "").replace(/^\d+[-_]/, "").replace(/[-_]/g, " ")
-    return base.charAt(0).toUpperCase() + base.slice(1)
+  function browse(slot) {
+    shelfSlot = slot
+    browsing = slot
+    Qt.callLater(function() { themeShelf.forceActiveFocus() })
+  }
+
+  // Keyboard users land back on the card they came from.
+  function back(pointer) {
+    var slot = browsing
+    browsing = ""
+    if (pointer || !slot) keyCatcher.forceActiveFocus()
+    else slots.itemAt(slot === "light" ? 0 : 1).forceActiveFocus()
   }
 
   ShellIpc {
@@ -198,19 +185,22 @@ Panel {
 
   Component.onCompleted: {
     refresh()
-    themesProc.running = true
+    reloadCatalog()
   }
 
+  // A saved manual location opens straight into its search, so changing it
+  // never depends on finding the Manual button first.
   function toggleLocation() {
     locationOpen = !locationOpen
     locationEditor.reset()
+    if (locationOpen && locationSource === "manual") locationEditor.edit()
   }
 
   onOpenedChanged: {
-    if (!opened) { cancelPreview(); locationOpen = false; locationEditor.reset(); return }
+    if (!opened) { cancelPreview(); locationOpen = false; browsing = ""; locationEditor.reset(); return }
     refresh()
     if (!locateProc.running) locateProc.running = true
-    if (!themesProc.running) themesProc.running = true
+    reloadCatalog()
   }
 
   Process {
@@ -232,7 +222,6 @@ Panel {
           root.nightlight = s.nightlight || "off"
           root.nightlightState = s.nightlightState || "off"
           root.temperature = s.temperature || 4000
-          root.temperatureDisplay = s.temperatureDisplay || "name"
           if (!slider.dragging) root.shownTemperature = root.temperature
           root.lightTheme = s.lightTheme || ""
           root.darkTheme = s.darkTheme || ""
@@ -263,11 +252,40 @@ Panel {
 
   Process {
     id: themesProc
-    command: [root.script, "themes"]
+    property bool pending: false
+    command: [root.script, "themes-json"]
+    onExited: if (pending) { pending = false; running = true }
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.themes = String(text || "").split("\n").filter(function(line) { return line.trim() !== "" })
+      onStreamFinished: {
+        // Unchanged output keeps the strips as they are, scroll and all.
+        var raw = String(text || "")
+        if (raw === root.catalogText) return
+        root.catalogText = raw
+        root.catalog = Catalog.parse(raw)
+        root.themes = root.catalog.map(function(theme) { return theme.name })
+      }
     }
+  }
+
+  // Themes and backgrounds can be installed or removed at any time; while the
+  // panel is open it keeps up with them.
+  Timer {
+    interval: 30000
+    running: root.opened
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: {
+      var now = new Date()
+      root.minute = now.getHours() * 60 + now.getMinutes()
+    }
+  }
+
+  Timer {
+    interval: 5000
+    running: root.opened
+    repeat: true
+    onTriggered: root.reloadCatalog()
   }
 
   Process {
@@ -285,6 +303,7 @@ Panel {
       Qt.callLater(function() {
         root.drain()
         root.refresh()
+        root.reloadCatalog()
       })
     }
   }
@@ -323,7 +342,7 @@ Panel {
       id: keyCatcher
       anchors.fill: parent
       focus: true
-      Keys.onEscapePressed: root.close()
+      Keys.onEscapePressed: root.browsing ? root.back(false) : root.close()
       contentWidth: width
       contentHeight: column.implicitHeight
       clip: true
@@ -335,79 +354,104 @@ Panel {
         width: parent.width
         spacing: Style.space(14)
 
-        Item {
+        // The switch and the day it follows share one surface: Auto is the
+        // strip, so it's at full strength only while Auto is chosen.
+        BorderSurface {
           width: parent.width
-          height: Math.max(Style.spacing.controlHeight, heroLabel.implicitHeight)
+          implicitHeight: modeCard.implicitHeight
+          radius: Style.cornerRadius
+          color: Style.normalFillFor(root.foreground, Commons.Color.accent)
 
-          OpticalGlyph {
-            id: heroIcon
-            width: Style.font.heading
-            height: Style.font.heading
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.label
-            fontFamily: root.fontFamily
-            fontSize: Style.font.heading
-            color: root.foreground
-          }
+          Column {
+            id: modeCard
+            width: parent.width
+            bottomPadding: Style.spacing.md
 
-          Text {
-            id: heroLabel
-            textFormat: Text.PlainText
-            anchors.left: heroIcon.right
-            anchors.leftMargin: Style.space(8)
-            anchors.right: schedule.left
-            anchors.rightMargin: Style.space(8)
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.mode === "light" ? "Light" : root.mode === "dark" ? "Dark" : "Theme"
-            color: root.foreground
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.iconLarge
-            font.weight: Font.Medium
-            elide: Text.ElideRight
-            HoverHandler { id: themeHover }
-            Hint {
-              visible: themeHover.hovered
-              text: root.themeFor(root.mode)
-            }
-          }
-
-          // The sun times depend on location, so this readout is also where
-          // location is changed.
-          Item {
-            id: schedule
-            width: scheduleLabel.implicitWidth + Style.space(16)
-            height: parent.height
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            activeFocusOnTab: true
-            Accessible.role: Accessible.Button
-            Accessible.name: "Location: " + (root.place || root.location || "not set")
-            Keys.onReturnPressed: root.toggleLocation()
-            Keys.onSpacePressed: root.toggleLocation()
-            HoverHandler { id: scheduleHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: root.toggleLocation() }
-
-            Text {
-              id: scheduleLabel
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: root.schedule
-              color: root.locationOpen || scheduleHover.hovered || schedule.activeFocus || root.issue === "location" ? root.foreground : root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              font.underline: schedule.activeFocus
+            Segments {
+              width: parent.width
+              color: "transparent"
+              caption: "Theme mode"
+              options: [
+                { value: "light", label: "Light", icon: "󰖨" },
+                { value: "dark", label: "Dark", icon: "󰖔" },
+                { value: "auto", label: "Auto", icon: "󰔎" }
+              ]
+              value: root.selection
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onSelected: function(value) { root.selectMode(value) }
             }
 
-            Hint {
-              visible: scheduleHover.hovered && !root.locationOpen
-              text: {
-                if (root.issue === "sunwait") return "Install sunwait from the AUR to enable Auto"
-                if (root.issue === "location") return "Set your location"
-                var where = root.place || "your location"
-                var when = root.issue === "polar" ? "No sunrise or sunset today" : (root.nextEvent === "sunrise" ? "Sunrise" : "Sunset")
-                return when + " in " + where + " · Change"
+            Item {
+              width: parent.width
+              height: Style.spacing.sm
+            }
+
+            DayStrip {
+              id: dayStrip
+              x: Style.spacing.controlPaddingX
+              width: parent.width - x * 2
+              sunrise: root.issue === "" ? root.sunrise : ""
+              sunset: root.issue === "" ? root.sunset : ""
+              now: root.minute
+              foreground: root.foreground
+              opacity: root.followSun ? 1 : 0.45
+              Behavior on opacity { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+            }
+
+            Item {
+              width: parent.width
+              height: dayStrip.visible ? Style.spacing.sm : 0
+            }
+
+            Item {
+              x: Style.spacing.controlPaddingX
+              width: parent.width - x * 2
+              height: Math.max(whereLabel.implicitHeight, sunTimes.implicitHeight)
+
+              // The sun times depend on location, so this is where it changes.
+              Item {
+                id: where
+                width: Math.min(whereLabel.implicitWidth, parent.width - sunTimes.implicitWidth - Style.spacing.lg)
+                height: parent.height
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: "Location: " + (root.place || root.location || "not set")
+                Keys.onReturnPressed: root.toggleLocation()
+                Keys.onSpacePressed: root.toggleLocation()
+                HoverHandler { id: whereHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: root.toggleLocation() }
+
+                Text {
+                  id: whereLabel
+                  width: parent.width
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: root.whereText
+                  color: root.locationOpen || whereHover.hovered || where.activeFocus || root.issue === "location" || root.issue === "sunwait" ? root.foreground : root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  font.underline: where.activeFocus
+                  elide: Text.ElideRight
+                  Behavior on color { ColorAnimation { duration: Style.duration(120) } }
+                }
+
+                Hint {
+                  visible: whereHover.hovered && !root.locationOpen
+                  text: root.issue === "sunwait" ? "Install sunwait from the AUR to enable Auto" : "Change location"
+                }
+              }
+
+              Text {
+                id: sunTimes
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                text: root.issue === "polar" ? "No sunrise or sunset today"
+                  : dayStrip.ready ? "󰖜 " + root.sunrise + "   󰖛 " + root.sunset : ""
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
               }
             }
           }
@@ -429,84 +473,17 @@ Panel {
         }
 
         PanelSeparator {
-          visible: root.locationOpen
           width: parent.width
           foreground: root.foreground
-        }
-
-        Segments {
-          width: parent.width
-          caption: "Theme mode"
-          options: [
-            { value: "light", label: "Light" },
-            { value: "dark", label: "Dark" },
-            { value: "auto", label: "Auto" }
-          ]
-          value: root.selection
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-          onSelected: function(value) { root.selectMode(value) }
-        }
-
-        PanelSeparator {
-          width: parent.width
-          foreground: root.foreground
-        }
-
-        Item {
-          width: parent.width
-          height: Math.max(nightIcon.height, temperatureText.implicitHeight)
-
-          OpticalGlyph {
-            id: nightIcon
-            width: Style.font.icon
-            height: Style.font.icon
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            text: "󰃝"
-            fontFamily: root.fontFamily
-            fontSize: Style.font.icon
-            color: root.nightlightActive ? root.foreground : root.dim
-            HoverHandler { id: nightHover }
-            Hint {
-              visible: nightHover.hovered
-              text: "Night light"
-            }
-          }
-
-          Text {
-            id: temperatureText
-            textFormat: Text.PlainText
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.formatWarmth(root.shownTemperature, root.temperatureDisplay)
-            color: root.nightlightActive || slider.dragging || readoutHover.hovered ? root.foreground : root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            activeFocusOnTab: true
-            Keys.onReturnPressed: root.toggleTemperatureDisplay()
-            Keys.onSpacePressed: root.toggleTemperatureDisplay()
-            Accessible.role: Accessible.Button
-            Accessible.name: "Night light warmth " + root.formatWarmth(root.shownTemperature, "name") + ", " + root.shownTemperature + " Kelvin"
-            HoverHandler { id: readoutHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler {
-              acceptedButtons: Qt.LeftButton | Qt.MiddleButton
-              onTapped: root.toggleTemperatureDisplay()
-            }
-            Hint {
-              visible: readoutHover.hovered
-              text: root.formatWarmth(root.shownTemperature, root.temperatureDisplay === "kelvin" ? "name" : "kelvin")
-            }
-          }
         }
 
         Segments {
           width: parent.width
           caption: "Night light"
           options: [
-            { value: "on", label: "On" },
-            { value: "off", label: "Off" },
-            { value: "auto", label: "Auto" }
+            { value: "on", label: "On", icon: "󰛨" },
+            { value: "off", label: "Off", icon: "󰹏" },
+            { value: "auto", label: "Auto", icon: "󱠀" }
           ]
           value: root.nightlight
           foreground: root.foreground
@@ -526,7 +503,7 @@ Panel {
           HoverHandler { id: warmthHover }
           Hint {
             visible: warmthHover.hovered && !slider.dragging
-            text: "Warmer to the right · double-click to reset"
+            text: Kelvin.name(root.shownTemperature) + " · " + root.shownTemperature + "K · double-click to reset"
           }
         }
 
@@ -536,123 +513,121 @@ Panel {
         }
 
         Item {
-          id: disclosure
+          id: pair
           width: parent.width
-          height: Style.spacing.controlHeight
-          activeFocusOnTab: true
-          Accessible.role: Accessible.Button
-          Accessible.name: "Themes and backgrounds"
-          Accessible.description: root.themesOpen ? "Expanded" : "Collapsed"
-          function toggle(pointer) {
-            root.pointerDisclosure = pointer
-            root.themesOpen = !root.themesOpen
-          }
-          Keys.onReturnPressed: toggle(false)
-          Keys.onSpacePressed: toggle(false)
+          height: root.browsing ? browser.implicitHeight : cards.implicitHeight
 
-          Text {
-            textFormat: Text.PlainText
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            text: "Themes"
-            color: themesHover.hovered || disclosure.activeFocus ? root.foreground : root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.body
-          }
-
-          Text {
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            text: "󰅀"
-            rotation: root.themesOpen ? 180 : 0
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.body
-
-            Behavior on rotation {
-              enabled: root.pointerDisclosure
-              NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic }
-            }
-          }
-
-          HoverHandler {
-            id: themesHover
-            cursorShape: Qt.PointingHandCursor
-          }
-
-          TapHandler {
-            onTapped: disclosure.toggle(true)
-          }
-        }
-
-        Item {
-          width: parent.width
-          height: root.themesOpen ? themeRows.implicitHeight : 0
-          visible: height > 0
-          enabled: root.themesOpen
-
-          Column {
-            id: themeRows
+          Row {
+            id: cards
             width: parent.width
             spacing: Style.spacing.lg
-            opacity: root.themesOpen ? 1 : 0
+            enabled: !root.browsing
+            opacity: root.browsing ? 0 : 1
+            scale: root.browsing ? 0.97 : 1
+            visible: opacity > 0
 
-            Behavior on opacity {
-              enabled: root.pointerDisclosure
-              NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic }
+            Behavior on opacity { NumberAnimation { duration: Style.duration(root.browsing ? 120 : 180); easing.type: Easing.OutCubic } }
+            Behavior on scale {
+              NumberAnimation { duration: Style.duration(root.browsing ? 120 : 180); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
             }
 
             Repeater {
+              id: slots
               model: ["light", "dark"]
 
-              Row {
-                id: themeRow
+              Pair {
                 required property string modelData
-                width: themeRows.width
-                spacing: Style.spacing.lg
-
-                readonly property real fields: width - slotIcon.width - spacing * 2
-
-                OpticalGlyph {
-                  id: slotIcon
-                  width: Style.font.icon
-                  height: Style.spacing.controlHeight
-                  text: themeRow.modelData === "light" ? "󰖨" : "󰖔"
-                  fontFamily: root.fontFamily
-                  fontSize: Style.font.icon
-                  color: root.dim
-                }
-
-                Choice {
-                  width: Math.round(themeRow.fields * 0.62)
-                  label: themeRow.modelData + " theme"
-                  value: root.themeFor(themeRow.modelData)
-                  options: root.themes
-                  foreground: root.foreground
-                  fontFamily: root.fontFamily
-                  onChanged: function(selected) { root.chooseTheme(themeRow.modelData, selected) }
-                  HoverHandler { id: choiceHover }
-                  Hint {
-                    visible: choiceHover.hovered && !parent.popupOpen
-                    text: root.themeFor(themeRow.modelData)
-                  }
-                }
-
-                Choice {
-                  width: themeRow.fields - Math.round(themeRow.fields * 0.62)
-                  label: themeRow.modelData + " background"
-                  value: root.backgroundFor(themeRow.modelData)
-                  options: root.backgroundOptions(root.backgroundsFor(themeRow.modelData))
-                  foreground: root.foreground
-                  fontFamily: root.fontFamily
-                  onChanged: function(selected) { root.chooseBackground(themeRow.modelData, selected) }
-                  HoverHandler { id: backgroundHover }
-                  Hint {
-                    visible: backgroundHover.hovered && !parent.popupOpen
-                    text: "Background: " + (root.backgroundFor(themeRow.modelData) || "Default")
-                  }
-                }
+                width: (cards.width - cards.spacing) / 2
+                slot: modelData
+                theme: root.themeFor(modelData)
+                background: Catalog.backgroundIn(root.catalog, theme, root.backgroundFor(modelData))
+                image: Catalog.slotImage(root.catalog, theme, background)
+                current: root.mode === modelData
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                onActivated: root.browse(modelData)
               }
+            }
+          }
+
+          Column {
+            id: browser
+            width: parent.width
+            spacing: Style.spacing.md
+            enabled: root.browsing !== ""
+            opacity: root.browsing ? 1 : 0
+            scale: root.browsing ? 1 : 0.97
+            visible: opacity > 0
+
+            Behavior on opacity { NumberAnimation { duration: Style.duration(root.browsing ? 180 : 120); easing.type: Easing.OutCubic } }
+            Behavior on scale {
+              NumberAnimation { duration: Style.duration(root.browsing ? 180 : 120); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+            }
+
+            Item {
+              width: parent.width
+              height: Math.max(back.height, browserTitle.implicitHeight)
+
+              PanelActionButton {
+                id: back
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                iconText: Commons.I18n.rightToLeft ? "󰅂" : "󰅁"
+                tooltipText: "Back"
+                foreground: root.dim
+                hoverColor: root.foreground
+                fontFamily: root.fontFamily
+                onClicked: root.back(true)
+              }
+
+              Text {
+                id: browserTitle
+                anchors.left: back.right
+                anchors.leftMargin: Style.spacing.sm
+                anchors.right: parent.right
+                anchors.rightMargin: Style.spacing.sm
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                text: Catalog.modeGlyph(root.shelfSlot) + "  " + (root.shelfSlot === "light" ? "Light theme" : "Dark theme")
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                font.weight: Font.Medium
+                elide: Text.ElideRight
+              }
+
+            }
+
+            Shelf {
+              id: themeShelf
+              width: parent.width
+              tileWidth: Math.floor((width - Style.spacing.md * 2) / 2.4)
+              caption: root.shelfSlot + " theme"
+              tiles: Catalog.themeTiles(root.catalog, root.themes, root.shelfSlot)
+              value: root.themeFor(root.shelfSlot)
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              KeyNavigation.down: backgroundShelf
+              onChosen: function(name) { root.chooseTheme(root.shelfSlot, name) }
+            }
+
+            PanelSectionHeader {
+              text: "Background"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Shelf {
+              id: backgroundShelf
+              width: parent.width
+              tileWidth: Math.floor((width - Style.spacing.md * 3) / 3.4)
+              caption: root.shelfSlot + " background"
+              tiles: Catalog.backgroundTiles(root.catalog, root.themeFor(root.shelfSlot), root.backgroundsFor(root.shelfSlot))
+              value: Catalog.backgroundIn(root.catalog, root.themeFor(root.shelfSlot), root.backgroundFor(root.shelfSlot))
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              KeyNavigation.up: themeShelf
+              onChosen: function(name) { root.chooseBackground(root.shelfSlot, name) }
             }
           }
         }

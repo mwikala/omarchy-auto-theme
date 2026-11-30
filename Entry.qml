@@ -95,6 +95,33 @@ TextInput {
     }
   }
 
+  // Qt draws no caret for a read-only input, so this one stands in for it.
+  Rectangle {
+    id: caret
+    // Re-read whenever layout or scroll can move it, not only the position.
+    readonly property rect at: root.width, root.contentWidth, root.text,
+      root.positionToRectangle(root.cursorPosition)
+    // The rectangle is in text coordinates; padding places it in the field.
+    x: root.leftPadding + at.x
+    y: root.topPadding + at.y
+    width: Math.max(1, Math.round(root.font.pixelSize / 12))
+    height: at.height
+    color: root.color
+    visible: root.activeFocus && root.selectionStart === root.selectionEnd && blink.shown
+  }
+
+  Timer {
+    id: blink
+    property bool shown: true
+    interval: 530
+    repeat: true
+    running: root.activeFocus
+    onRunningChanged: shown = true
+    onTriggered: shown = !shown
+  }
+
+  onCursorPositionChanged: { blink.shown = true; if (activeFocus) blink.restart() }
+
   Text {
     visible: root.text.length === 0
     anchors.left: parent.left

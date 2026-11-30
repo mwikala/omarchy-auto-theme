@@ -230,7 +230,7 @@ Column {
       font.pixelSize: Style.font.body
       topPadding: Style.spacing.inputPaddingY + frame.borderTop
       bottomPadding: Style.spacing.inputPaddingY + frame.borderBottom
-      leftPadding: Style.spacing.controlPaddingX + frame.borderLeft
+      leftPadding: Style.spacing.controlPaddingX + frame.borderLeft + searchIcon.width + Style.spacing.sm
       rightPadding: Style.spacing.controlPaddingX + frame.borderRight
       selectionColor: Style.selectionFillFor(root.foreground, Commons.Color.accent)
       selectedTextColor: root.foreground
@@ -264,7 +264,19 @@ Column {
         anchors.fill: parent
         radius: Style.cornerRadius
         color: Style.controlFill(parent.activeFocus, false, root.foreground, Commons.Color.accent)
-        borderSpec: Border.controlSpec(parent.activeFocus ? "focus" : "normal", root.foreground, Commons.Color.accent)
+        borderSpec: parent.activeFocus ? Border.flat(Commons.Color.accent, Math.max(1, Style.focusBorderWidth))
+          : Border.controlSpec("normal", root.foreground, Commons.Color.accent)
+      }
+
+      Text {
+        id: searchIcon
+        x: Style.spacing.controlPaddingX + frame.borderLeft
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: "󰍉"
+        color: parent.activeFocus ? root.foreground : root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
       }
     }
   }

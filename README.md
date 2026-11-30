@@ -5,11 +5,11 @@ Light at sunrise. Dark at sunset. Your choice in between.
 A native **Omarchy Quattro** bar plugin for light/dark themes, backgrounds, and
 independent night light scheduling.
 
-![Auto Theme panel](screenshot.png)
+<img src="screenshot.png" alt="Auto Theme panel" width="424">
 
 - **Light / Dark / Auto** — switch manually or follow the sun.
 - **Night light** — On / Off / Auto, with a saved warmth setting from 2500–5500K.
-- **Your pair** — choose a theme and background for each mode, side by side.
+- **Your pair** — browse themes and backgrounds by preview, one strip for each mode.
 - **Native controls** — theme-aware colours, keyboard navigation, and reduced-motion support.
 
 ## Install
@@ -36,25 +36,30 @@ omarchy plugin update mwikala.auto-theme
 
 ## Using the panel
 
-The header shows the current mode and the next sunrise or sunset. Hover the
-time to see which location it uses; click it to switch between **Automatic** and
-**Manual**. Theme Auto and night light Auto are independent; either can keep
-the scheduler running.
+The mode switch sits on today's strip: day in yellow, night in blue, and a
+tick at now, so the tick shows which mode Auto has on screen. The strip is at
+full strength on **Auto** and dims when you choose Light or Dark yourself.
+Hover it for day length. Beneath it are the place the sun times come from and
+today's sunrise and sunset; click the place to switch between **Automatic** and
+**Manual** location. Theme Auto and
+night light Auto are independent; either can keep the scheduler running.
 
-Drag the warmth slider right for warmer colours. The readout ranges from
-**Subtle** to **Candlelight**; click or middle-click it to switch to Kelvin.
+Drag the warmth slider right for warmer colours; its track shows the range,
+from neutral to candlelight. Hover it for the warmth's name and exact Kelvin.
 Release to save. When night light is inactive, the display returns to neutral
 and uses the saved warmth at its next activation.
 
 Middle-click or double-click the slider to reset to **Warm (4000K)**. With the
 slider focused, Delete or Backspace does the same. Arrow keys adjust warmth.
 
-Expand **Themes** to change either theme/background pair. **Default** lets Omarchy
-choose the background; choosing a filename pins that image. Changing a theme
-clears its old background pin. Hover a picker to read a truncated name.
+The two cards at the bottom show your light and dark pair as they will look.
+Click one to browse that mode: themes scroll sideways as previews, with those
+made for the mode first, and the theme's backgrounds sit underneath.
+A theme starts on its first background; choosing another pins it. Changing a
+theme clears its old pin.
 
-Tab moves between controls; Enter/Space activates them; arrow keys adjust warmth
-or navigate an open picker. Escape closes a picker first, then the panel.
+Tab moves between controls; Enter/Space activates them; arrow keys move within
+a switch, adjust warmth, or move along a strip; Up and Down switch strips. Escape leaves the browser first, then the panel.
 
 Omarchy's own night-light toggle uses its stock 4000K. This plugin's controls and
 schedule use your saved temperature.
@@ -177,6 +182,17 @@ tests/clipboard-run
 The native check loads the actual `Entry.qml`, keeps it focused while simulating
 typing, undo, selection, and paste shortcuts, and asserts zero native clipboard
 reads. See [SECURITY.md](SECURITY.md) for the review scope and residual risks.
+
+## Images
+
+`preview.png` (the marketplace card) and `screenshot.png` are rendered from the
+plugin's own components with your installed themes' previews and backgrounds,
+offscreen. `THEME` picks the palette; the default is Tokyo Night.
+
+```bash
+tools/render-images
+THEME=flexoki-light tools/render-images
+```
 
 ## License
 

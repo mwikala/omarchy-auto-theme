@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.0
+
+- Theme and background dropdowns are replaced by light and dark cards that show each pair as it will look. Click a card to browse that mode.
+- Themes scroll sideways as preview images, with themes made for the mode first. The theme's backgrounds appear as thumbnails underneath.
+- The Default background option is gone. A slot with no pinned background uses its theme's first one, so the highlighted thumbnail always matches the screen.
+- The theme list picks up installed and removed themes and new backgrounds. It reloads on open, after each change, and every 5 seconds while the panel is open.
+- Thumbnails load from each theme's own folder. Switching themes no longer leaves blank or stale images.
+- The mode switch and today's day strip now share one card in place of the header. Day is yellow, night is blue, a thin tick marks the current time, and the place and sunrise and sunset times sit underneath. The strip dims when Light or Dark is set by hand.
+- The day strip handles daylight that crosses midnight, as happens with a manual location far from your timezone.
+- Switches have icons and a selection that slides between options. Arrow keys move within a switch, and Enter or Space applies.
+- The warmth slider runs the full width, and its track and knob show the actual colour temperature. Night light lost its heading and readout, and theme cards show only the theme name.
+- Double-clicking the warmth slider resets it without first flashing the clicked warmth on screen.
+- Opening the location editor with a saved manual location goes straight to the search box, which now has a caret, a search icon and an accent border when focused.
+- Hover, scrolling and selection animate, and all motion follows Omarchy's animation setting.
+- New `themes-json` command lists each theme's mode, preview and backgrounds. The panel caps and validates its output before showing it.
+- New marketplace preview and README screenshot, rendered from the plugin's own components by `tools/render-images`.
+
 ## 1.2.3
 
 - Keep city input permanently read-only at the Qt level, including while focused. Bounded keyboard edits never enable Qt's automatic clipboard reads.

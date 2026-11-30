@@ -1,0 +1,42 @@
+#!/bin/bash
+# Renders preview.png (marketplace card) and screenshot.png (README) from the
+# plugin's own components. THEME picks the palette (default tokyo-night).
+set -e
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+omarchy="${OMARCHY_PATH:-/usr/share/omarchy}"
+theme="${THEME:-tokyo-night}"
+theme_dir="$HOME/.config/omarchy/themes/$theme"
+[[ -d "$theme_dir" ]] || theme_dir="$omarchy/themes/$theme"
+[[ -f "$theme_dir/colors.toml" ]] || { echo "No colors.toml for $theme" >&2; exit 1; }
+
+sandbox=$(mktemp -d "${TMPDIR:-/tmp}/auto-theme-images.XXXXXX")
+trap 'rm -rf "$sandbox"' EXIT
+
+for module in Commons Ui; do
+    ln -s "$omarchy/shell/$module" "$sandbox/$module"
+done
+cp "$root"/{Catalog.js,DayStrip.qml,Hint.qml,Kelvin.js,Pair.qml,Segments.qml,Shelf.qml,Thumb.qml,Warmth.qml} "$sandbox/"
+cp "$root/tools/Showcase.qml" "$sandbox/shell.qml"
+"$root/bin/omarchy-auto-theme" themes-json >"$sandbox/catalog.json"
+
+# The shell reads its palette from ~/.local/state/omarchy/current/theme, so a
+# home of its own shows the chosen theme without the user's shell.toml tweaks.
+mkdir -p "$sandbox/home/.local/state/omarchy/current"
+ln -s "$theme_dir" "$sandbox/home/.local/state/omarchy/current/theme"
+
+render() {
+    local scene="$1" scale="$2" out="$3"
+    HOME="$sandbox/home" SCENE="$scene" CATALOG="$sandbox/catalog.json" OUT="$sandbox/$out" \
+        QT_SCALE_FACTOR="$scale" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=rhi \
+        timeout 20 quickshell -p "$sandbox/shell.qml" --no-color >"$sandbox/$scene.log" 2>&1
+    if grep -Eq 'WARN scene|ReferenceError|TypeError' "$sandbox/$scene.log" || [[ ! -s "$sandbox/$out" ]]; then
+        cat "$sandbox/$scene.log" >&2
+        exit 1
+    fi
+    cp "$sandbox/$out" "$root/$out"
+    echo "$out"
+}
+
+render preview 1.25 preview.png
+render screenshot 2 screenshot.png

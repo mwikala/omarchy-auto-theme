@@ -216,6 +216,18 @@ test_theme_failure_keeps_state() {
     check "auto unchanged" equals "$(cat "$STATE/auto")" 1
 }
 
+test_unpinned_uses_first_background() {
+    local dir="$HOME/.config/omarchy/themes/test-dusk/backgrounds"
+    configure 'LOCATION="51.5 -0.12"' 'DARK_THEME="Test Dusk"'
+    printf '%s\n' "Flexoki Light" "Test Dusk" >"$S/themes"
+    echo flexoki-light >"$CURRENT_THEME"
+    mkdir -p "$STATE" "$dir"; echo light >"$STATE/mode"
+    touch "$dir/2-second.jpg" "$dir/1-first.jpg"
+    cli mode dark
+    check "theme applied without omarchy's background" has_call "omarchy-theme-set Test Dusk skip=1"
+    check "first background applied" has_call "omarchy-theme-bg-set $dir/1-first.jpg"
+}
+
 test_enable_requirements() {
     rm "$MOCK/sunwait"
     configure 'LOCATION="51.5 -0.12"'
@@ -418,6 +430,33 @@ test_remote_location_limits() {
     cli locate
     cli panel-json
     check "invalid place skipped" equals "$(json .place)" GB
+}
+
+test_theme_catalog() {
+    local dusk="$HOME/.config/omarchy/themes/test-dusk" dawn="$HOME/.config/omarchy/themes/test-dawn"
+    mkdir -p "$dusk/backgrounds" "$dawn/backgrounds" "$HOME/.config/omarchy/backgrounds/test-dusk"
+    printf 'mode = "dark"\naccent = "#81a1c1"\n' >"$dusk/colors.toml"
+    printf 'mode = "<b>dusk</b>"\n' >"$dawn/colors.toml"
+    touch "$dusk/preview.png" "$dusk/backgrounds/1-moon.jpg" "$dusk/backgrounds/"$'tab\tname.jpg' \
+        "$dusk/backgrounds/notes.txt" "$HOME/.config/omarchy/backgrounds/test-dusk/2-own.webp" "$dawn/backgrounds/1-sun.jpg"
+    printf '%s\n' "Test Dusk" "Test Dawn" 'Bad "Quote"' >"$S/themes"
+
+    cli themes-json
+    check "catalog succeeds" equals "$RC" 0
+    check "invalid names dropped" equals "$(json 'map(.name) | join(",")')" "Test Dusk,Test Dawn"
+    check "mode read" equals "$(json '.[0].mode')" dark
+    check "unknown mode cleared" equals "$(json '.[1].mode')" ""
+    check "preview found" equals "$(json '.[0].preview')" "$dusk/preview.png"
+    check "background falls back to preview" equals "$(json '.[1].preview')" "$dawn/backgrounds/1-sun.jpg"
+    check "images only, control characters dropped" equals "$(json '.[0].backgrounds | map(.name) | join(",")')" "1-moon.jpg,2-own.webp"
+    check "user backgrounds resolve first" equals "$(json '.[0].backgrounds[1].path')" "$HOME/.config/omarchy/backgrounds/test-dusk/2-own.webp"
+
+    echo test-dusk >"$CURRENT_THEME"
+    mkdir -p "$(dirname "$CURRENT_THEME")/theme/backgrounds"
+    touch "$(dirname "$CURRENT_THEME")/theme/backgrounds/1-moon.jpg" "$(dirname "$CURRENT_THEME")/theme/backgrounds/3-copied.jpg"
+    cli themes-json
+    check "theme folder beats the current copy" equals "$(json '.[0].backgrounds[0].path')" "$dusk/backgrounds/1-moon.jpg"
+    check "current copy still fills gaps" equals "$(json '.[0].backgrounds[2].path')" "$(dirname "$CURRENT_THEME")/theme/backgrounds/3-copied.jpg"
 }
 
 test_numeric_and_config_limits() {

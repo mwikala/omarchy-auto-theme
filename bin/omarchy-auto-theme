@@ -344,6 +344,76 @@ background_path() {
     return 1
 }
 
+theme_dir() {
+    local dir
+
+    for dir in "$HOME/.config/omarchy/themes/$1" "$OMARCHY_PATH/themes/$1"; do
+        [[ -d "$dir" ]] && { echo "$dir"; return 0; }
+    done
+    return 1
+}
+
+# Same lookup as omarchy-theme-switcher, without its video previews.
+theme_preview() {
+    local match
+
+    [[ -n "$1" ]] || return
+    match=$(find -L "$1" -maxdepth 1 -type f -iname 'preview.*' \( "${IMAGE_TYPES[@]}" \) 2>/dev/null | sort | head -n 1)
+    [[ -n "$match" ]] || match=$(find -L "$1/backgrounds" -maxdepth 1 -type f \( "${IMAGE_TYPES[@]}" \) 2>/dev/null | sort | head -n 1)
+    echo "$match"
+}
+
+theme_mode() {
+    [[ -f "$1/light.mode" ]] && { echo light; return; }
+    head -c 65536 "$1/colors.toml" 2>/dev/null |
+        sed -nE 's/^[[:space:]]*mode[[:space:]]*=[[:space:]]*"(light|dark)".*/\1/p' | head -n 1
+}
+
+# One line per theme: name, mode, preview, then name/path pairs for each
+# background, all tab-separated. Names with control characters are dropped so
+# a stray tab or newline can't shift fields.
+theme_rows() {
+    local name slug dir preview file path row
+
+    while IFS= read -r name; do
+        valid_text "$name" || continue
+        slug=$(theme_slug "$name")
+        dir=$(theme_dir "$slug") || dir=""
+        preview=$(theme_preview "$dir")
+        [[ "$preview" =~ [[:cntrl:]] ]] && preview=""
+        row="$name"$'\t'"$(theme_mode "$dir")"$'\t'"$preview"
+        while IFS= read -r file; do
+            valid_text "$file" || continue
+            path=$(background_file "$slug" "$file") || continue
+            row+=$'\t'"$file"$'\t'"$path"
+        done < <(background_list "$slug" | head -n 32)
+        printf '%s\n' "$row"
+    done < <(theme_list)
+}
+
+themes_json() {
+    theme_rows | jq -Rsc '
+        split("\n") | map(select(length > 0) | split("\t") | {
+            name: .[0],
+            mode: .[1],
+            preview: .[2],
+            backgrounds: [range(3; length; 2) as $i | { name: .[$i], path: .[$i + 1] }]
+        })'
+}
+
+# For thumbnails, the theme's own folders come first: Omarchy replaces the
+# current theme's copy on every switch, which would leave stale paths behind.
+background_file() {
+    local dir dirs=("$HOME/.config/omarchy/backgrounds/$1" "$HOME/.config/omarchy/themes/$1/backgrounds"
+                    "$OMARCHY_PATH/themes/$1/backgrounds")
+
+    [[ "$(current_theme)" == "$1" ]] && dirs+=("$CURRENT_DIR/theme/backgrounds")
+    for dir in "${dirs[@]}"; do
+        [[ -f "$dir/$2" ]] && { echo "$dir/$2"; return 0; }
+    done
+    return 1
+}
+
 apply_background() {
     local path
 
@@ -358,6 +428,9 @@ set_theme() {
     theme=$(theme_for "$mode")
     background=$(background_for "$mode")
     slug=$(theme_slug "$theme")
+    # Unpinned means the theme's first background, so the panel can show which
+    # one is in use; Omarchy would otherwise restore whichever was last seen.
+    [[ -n "$background" ]] || background=$(background_list "$slug" | head -n 1)
 
     if [[ "$(current_theme)" != "$slug" ]]; then
         log=$(mktemp "$STATE_DIR/theme-set.XXXXXX")
@@ -930,6 +1003,7 @@ Usage: omarchy-auto-theme <command>
   cancel-preview                 Restore the saved night light now
   config <slot> <value>          Set light, dark, light-bg or dark-bg
   backgrounds <light|dark>       List backgrounds for that slot's theme
+  themes-json                    Themes with mode, preview and backgrounds
   location auto                  Locate automatically by IP address (default)
   location <"LAT LON"> [name]    Use fixed coordinates instead
   locate                         Refresh the automatic location when stale
@@ -971,6 +1045,7 @@ case "$1" in
     locate) read_config; refresh_location ;;
     panel-json) panel_json ;;
     themes) theme_list ;;
+    themes-json) themes_json ;;
     status) status ;;
     schedule) lock; read_config; locate; schedule_next ;;
     *) usage >&2; exit 1 ;;
